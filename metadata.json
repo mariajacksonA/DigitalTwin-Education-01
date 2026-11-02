@@ -1,0 +1,8 @@
+{
+  "name": "CSE Student Competency Digital Twin",
+  "description": "Evidence-based competency profile for CSE students combining academic performance, verified skill evidence, AI-assisted competency interviews, mentor validation, and badge activation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
