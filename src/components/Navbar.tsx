@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import {
   Compass,
   Award,
@@ -12,7 +13,16 @@ import {
   LogOut,
   ChevronDown,
   Building2,
-  GraduationCap
+  GraduationCap,
+  Bell,
+  Sparkles,
+  AlertCircle,
+  Clock,
+  Check,
+  CheckCheck,
+  X,
+  Radio,
+  ExternalLink
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -22,6 +32,20 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ currentTab, onTabChange }) => {
   const { currentUser, studentUsers, cohortStudents, activeStudentId, setActiveStudentId, logout, login } = useAuth();
+  const { notifications, unreadCount, isConnected, markAsRead, markAllAsRead, activeToast, clearToast } = useNotifications();
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const notifDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdown on click outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (notifDropdownRef.current && !notifDropdownRef.current.contains(event.target as Node)) {
+        setIsNotifOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const role = currentUser?.role;
   const displayedStudents = role === 'mentor' ? cohortStudents : studentUsers;
@@ -96,6 +120,156 @@ export const Navbar: React.FC<NavbarProps> = ({ currentTab, onTabChange }) => {
                 </div>
               </div>
             )}
+
+            {/* Real-time Notification Bell & Dropdown */}
+            <div className="relative" ref={notifDropdownRef}>
+              <button
+                onClick={() => setIsNotifOpen(prev => !prev)}
+                title="Real-Time System Notifications"
+                className="relative p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors flex items-center justify-center cursor-pointer"
+              >
+                <Bell className="w-4 h-4 text-slate-300" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-rose-500 text-white font-bold text-[10px] min-w-4 h-4 px-1 rounded-full flex items-center justify-center shadow-md animate-pulse">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+                {/* Live WebSocket Status Dot */}
+                <span
+                  title={isConnected ? 'Real-Time WebSocket Connected' : 'Connecting WebSocket...'}
+                  className={`absolute bottom-1 right-1 w-2 h-2 rounded-full border border-slate-900 ${
+                    isConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
+                  }`}
+                />
+              </button>
+
+              {/* Notification Dropdown Panel */}
+              {isNotifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden flex flex-col">
+                  {/* Panel Header */}
+                  <div className="px-4 py-3 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-white tracking-wide">Notifications</span>
+                      <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                        isConnected ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                      }`}>
+                        <Radio className={`w-2.5 h-2.5 ${isConnected ? 'animate-pulse text-emerald-400' : 'text-amber-400'}`} />
+                        <span>{isConnected ? 'Live WebSockets' : 'Connecting...'}</span>
+                      </span>
+                    </div>
+
+                    {unreadCount > 0 && (
+                      <button
+                        onClick={markAllAsRead}
+                        className="text-[11px] text-teal-400 hover:text-teal-300 font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Notification Items List */}
+                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-800/60">
+                    {notifications.length === 0 ? (
+                      <div className="py-8 px-4 text-center text-slate-500">
+                        <Bell className="w-7 h-7 mx-auto mb-2 opacity-30 text-slate-400" />
+                        <p className="text-xs font-medium text-slate-400">No notifications yet</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Alerts for evidence reviews, mentor approvals, and AI viva tests will arrive here in real time.
+                        </p>
+                      </div>
+                    ) : (
+                      notifications.map(notif => {
+                        const isApproved = notif.type === 'EVIDENCE_APPROVED';
+                        const isRejected = notif.type === 'EVIDENCE_REJECTED';
+                        const isChanges = notif.type === 'EVIDENCE_CHANGES_REQUESTED';
+                        const isVivaReady = notif.type === 'INTERVIEW_READY';
+                        const isVivaCompleted = notif.type === 'INTERVIEW_COMPLETED';
+                        const isSubmission = notif.type === 'EVIDENCE_SUBMITTED';
+
+                        const iconBg = isApproved
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                          : isRejected
+                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                          : isChanges
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                          : isVivaReady || isVivaCompleted
+                          ? 'bg-purple-500/10 border-purple-500/30 text-purple-400'
+                          : isSubmission
+                          ? 'bg-teal-500/10 border-teal-500/30 text-teal-400'
+                          : 'bg-slate-800 border-slate-700 text-slate-400';
+
+                        return (
+                          <div
+                            key={notif.id}
+                            onClick={() => {
+                              if (!notif.read) markAsRead(notif.id);
+                              // Contextual navigation
+                              if (isSubmission && role === 'mentor') {
+                                onTabChange('mentor');
+                                setIsNotifOpen(false);
+                              } else if ((isApproved || isVivaReady) && role === 'student') {
+                                onTabChange('evidence');
+                                setIsNotifOpen(false);
+                              }
+                            }}
+                            className={`p-3.5 transition-colors cursor-pointer hover:bg-slate-800/60 flex items-start gap-3 ${
+                              !notif.read ? 'bg-teal-950/20' : 'bg-transparent'
+                            }`}
+                          >
+                            <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${iconBg}`}>
+                              {isApproved ? (
+                                <CheckCircle2 className="w-4 h-4" />
+                              ) : isRejected || isChanges ? (
+                                <AlertCircle className="w-4 h-4" />
+                              ) : isVivaReady || isVivaCompleted ? (
+                                <Sparkles className="w-4 h-4" />
+                              ) : isSubmission ? (
+                                <FileCheck className="w-4 h-4" />
+                              ) : (
+                                <Bell className="w-4 h-4" />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`text-xs font-semibold truncate ${!notif.read ? 'text-white' : 'text-slate-300'}`}>
+                                  {notif.title}
+                                </span>
+                                {!notif.read && (
+                                  <span className="w-2 h-2 rounded-full bg-teal-400 shrink-0" />
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                                {notif.message}
+                              </p>
+                              <div className="flex items-center justify-between mt-2 pt-1 border-t border-slate-800/40 text-[10px] text-slate-500">
+                                <span className="flex items-center gap-1 font-mono">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                {!notif.read && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      markAsRead(notif.id);
+                                    }}
+                                    className="text-teal-400 hover:text-teal-300 font-medium"
+                                  >
+                                    Mark read
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* User Info Capsule */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-800 text-xs">
@@ -251,6 +425,80 @@ export const Navbar: React.FC<NavbarProps> = ({ currentTab, onTabChange }) => {
           )}
         </div>
       </div>
+
+      {/* Floating Live Real-Time Toast Banner */}
+      {activeToast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm sm:max-w-md w-full animate-bounce-short shadow-2xl transition-all">
+          <div className="bg-slate-900/95 backdrop-blur-md border-2 border-teal-500/80 rounded-xl p-4 text-slate-100 shadow-teal-500/10 shadow-2xl relative flex items-start gap-3">
+            <div className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+              activeToast.type === 'EVIDENCE_APPROVED'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                : activeToast.type === 'EVIDENCE_REJECTED'
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                : activeToast.type === 'EVIDENCE_CHANGES_REQUESTED'
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                : activeToast.type === 'INTERVIEW_READY' || activeToast.type === 'INTERVIEW_COMPLETED'
+                ? 'bg-purple-500/15 border-purple-500/40 text-purple-400'
+                : 'bg-teal-500/15 border-teal-500/40 text-teal-400'
+            }`}>
+              {activeToast.type === 'EVIDENCE_APPROVED' ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : activeToast.type === 'EVIDENCE_REJECTED' || activeToast.type === 'EVIDENCE_CHANGES_REQUESTED' ? (
+                <AlertCircle className="w-5 h-5" />
+              ) : activeToast.type === 'INTERVIEW_READY' || activeToast.type === 'INTERVIEW_COMPLETED' ? (
+                <Sparkles className="w-5 h-5" />
+              ) : (
+                <Bell className="w-5 h-5" />
+              )}
+            </div>
+
+            <div className="flex-1 min-w-0 pr-2">
+              <div className="flex items-center gap-1.5 mb-0.5">
+                <span className="text-[10px] font-bold tracking-wider uppercase text-teal-400 bg-teal-500/10 px-1.5 py-0.2 rounded">
+                  Live Alert
+                </span>
+                <span className="text-[10px] text-slate-500">Just now</span>
+              </div>
+              <h4 className="text-xs font-bold text-white leading-tight">
+                {activeToast.title}
+              </h4>
+              <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                {activeToast.message}
+              </p>
+              <div className="flex items-center gap-2 mt-2 pt-2 border-t border-slate-800">
+                <button
+                  onClick={() => {
+                    markAsRead(activeToast.id);
+                    clearToast();
+                    if (activeToast.type === 'EVIDENCE_SUBMITTED' && role === 'mentor') {
+                      onTabChange('mentor');
+                    } else if (role === 'student') {
+                      onTabChange('evidence');
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-teal-400 hover:text-teal-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Open Details</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                <button
+                  onClick={clearToast}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer ml-auto"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+
+            <button
+              onClick={clearToast}
+              className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

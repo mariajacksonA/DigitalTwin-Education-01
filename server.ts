@@ -3,9 +3,9 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { initDatabase, db } from './server/db.js';
-import { router as apiRouter } from './server/routes.js';
-import { recalculateAndPersistStudentProfile } from './server/calculations.js';
+import { initDatabase, db } from './server/db.ts';
+import { router as apiRouter } from './server/routes.ts';
+import { recalculateAndPersistStudentProfile } from './server/calculations.ts';
 
 dotenv.config();
 
@@ -13,7 +13,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+// Environment constraint: dev container runs on port 3000; Cloud Run production uses process.env.PORT
+const isDevContainer = fs.existsSync('/app/control-plane-api');
+const PORT = isDevContainer ? 3000 : (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -40,7 +42,8 @@ app.use('/api', apiRouter);
 
 // Set up Vite dev server or static files
 async function startServer() {
-  if (process.env.NODE_ENV === 'production') {
+  const isProduction = process.env.NODE_ENV === 'production' || (!isDevContainer && fs.existsSync(path.join(__dirname, 'dist', 'index.html')));
+  if (isProduction) {
     app.use(express.static(path.join(__dirname, 'dist')));
     app.get('*', (req, res) => {
       res.sendFile(path.join(__dirname, 'dist', 'index.html'));
@@ -48,7 +51,7 @@ async function startServer() {
   } else {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -79,8 +82,14 @@ async function startServer() {
     res.status(500).json({ error: (err as Error)?.message || 'Internal Server Error' });
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CSE Student Competency Digital Twin running on port ${PORT}`);
+  const { createServer: createHttpServer } = await import('http');
+  const { setupWebSocketServer } = await import('./server/websocket.ts');
+
+  const httpServer = createHttpServer(app);
+  setupWebSocketServer(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`CSE Student Competency Digital Twin running on port ${PORT} (with WebSockets)`);
   });
 }
 

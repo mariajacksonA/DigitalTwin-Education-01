@@ -1,4 +1,4 @@
-import { db, BADGE_DEFINITIONS, COMPETENCY_DEFINITIONS } from './db.js';
+import { db, BADGE_DEFINITIONS, COMPETENCY_DEFINITIONS } from './db.ts';
 
 export interface CompetencyScoreResult {
   competencyId: string;

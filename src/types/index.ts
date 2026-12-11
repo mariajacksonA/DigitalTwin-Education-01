@@ -181,3 +181,29 @@ export interface AcceptanceTestReport {
   allPassed: boolean;
   reports: AcceptanceTestItem[];
 }
+
+export interface RealtimeNotification {
+  id: string;
+  userId: string;
+  type: 'EVIDENCE_SUBMITTED' | 'EVIDENCE_APPROVED' | 'EVIDENCE_REJECTED' | 'EVIDENCE_CHANGES_REQUESTED' | 'INTERVIEW_READY' | 'INTERVIEW_COMPLETED' | 'BADGE_UNLOCKED' | 'SYSTEM' | string;
+  title: string;
+  message: string;
+  targetId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface GmailOnboardData {
+  role: 'student' | 'mentor';
+  email: string;
+  name: string;
+  avatarUrl?: string;
+  studentIdNumber?: string;
+  department?: string;
+  programme?: string;
+  cohortYear?: number;
+  mentorId?: string;
+  facultyIdNumber?: string;
+  designation?: string;
+}
+

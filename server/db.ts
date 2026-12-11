@@ -263,10 +263,34 @@ export function initDatabase() {
       description TEXT,
       updated_at TEXT NOT NULL
     );
+
+    -- 23. Real-Time System Notifications
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      target_id TEXT,
+      read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migration for existing SQLite database files
   try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        target_id TEXT,
+        read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `);
     const questionCols = db.prepare("PRAGMA table_info(ai_interview_questions)").all() as Array<{ name: string }>;
     if (!questionCols.some(c => c.name === 'context_hint')) {
       db.prepare("ALTER TABLE ai_interview_questions ADD COLUMN context_hint TEXT").run();

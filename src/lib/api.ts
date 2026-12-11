@@ -3,7 +3,9 @@ import {
   EvidenceSubmission,
   InterviewSessionData,
   AcceptanceTestReport,
-  User
+  User,
+  RealtimeNotification,
+  GmailOnboardData
 } from '../types';
 
 let currentUserId = 'usr_std_arjun';
@@ -179,5 +181,23 @@ export const api = {
   getAuditLogs: () => request<any[]>('/admin/audit-logs'),
   getAnalytics: () => request<any>('/admin/analytics'),
   getStudentExport: (studentId: string) => request<any>(`/admin/export/student/${studentId}`),
-  runAcceptanceTests: () => request<AcceptanceTestReport>('/admin/run-acceptance-tests')
+  runAcceptanceTests: () => request<AcceptanceTestReport>('/admin/run-acceptance-tests'),
+
+  // Notifications API
+  getNotifications: () => request<RealtimeNotification[]>('/notifications'),
+  markNotificationRead: (id: string) =>
+    request<any>(`/notifications/${id}/read`, {
+      method: 'PUT'
+    }),
+  markAllNotificationsRead: () =>
+    request<any>('/notifications/read-all', {
+      method: 'PUT'
+    }),
+
+  // Gmail Onboarding
+  onboardGmailUser: (data: GmailOnboardData) =>
+    request<any>('/auth/onboard-gmail', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
 };

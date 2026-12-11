@@ -1,17 +1,19 @@
-import express, { Request, Response } from 'express';
-import { db, COMPETENCY_DEFINITIONS, BADGE_DEFINITIONS } from './db.js';
+import express from 'express';
+import type { Request, Response } from 'express';
+import { db, COMPETENCY_DEFINITIONS, BADGE_DEFINITIONS } from './db.ts';
 import {
   calculateCAM,
   calculateCSM,
   evaluateStudentCompetencies,
   evaluateStudentBadges,
   recalculateAndPersistStudentProfile
-} from './calculations.js';
+} from './calculations.ts';
 import {
   generateInterviewQuestions,
   evaluateInterviewAnswers
-} from './gemini.js';
-import { runAcceptanceTests } from './acceptance-tests.js';
+} from './gemini.ts';
+import { runAcceptanceTests } from './acceptance-tests.ts';
+import { sendRealtimeNotification, notifyMentors } from './websocket.ts';
 
 export const router = express.Router();
 
@@ -65,6 +67,271 @@ router.get('/auth/me', (req: Request, res: Response) => {
     }
 
     res.json({ success: true, data: details });
+  } catch (err: any) {
+  }
+});
+
+// Gmail Onboarding & Registration endpoint
+router.post('/auth/onboard-gmail', (req: Request, res: Response) => {
+  try {
+    const {
+      role,
+      email,
+      name,
+      avatarUrl,
+      studentIdNumber,
+      department,
+      programme,
+      cohortYear,
+      mentorId,
+      facultyIdNumber,
+      designation
+    } = req.body;
+
+    if (!email || !name || !role) {
+      return res.status(400).json({ success: false, error: 'Role, Email, and Name are required.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+
+    // Check if user already exists
+    const existingUser = db.prepare(`SELECT * FROM users WHERE email = ?`).get(cleanEmail) as any;
+    if (existingUser) {
+      let student = null;
+      let mentor = null;
+      if (existingUser.role === 'student') {
+        student = db.prepare(`SELECT * FROM students WHERE user_id = ?`).get(existingUser.id) as any;
+      } else if (existingUser.role === 'mentor') {
+        mentor = db.prepare(`SELECT * FROM mentors WHERE user_id = ?`).get(existingUser.id) as any;
+      }
+      return res.json({
+        success: true,
+        message: 'Welcome back! Logged in with existing Gmail account.',
+        alreadyRegistered: true,
+        data: {
+          ...existingUser,
+          studentId: student?.id,
+          student_id_number: student?.student_id_number,
+          mentorId: mentor?.id,
+          faculty_id_number: mentor?.faculty_id_number
+        }
+      });
+    }
+
+    const now = new Date().toISOString();
+    const baseClean = cleanEmail.split('@')[0].replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+
+    if (role === 'student') {
+      const generatedRoll = studentIdNumber?.trim().toUpperCase() || `CSE-2023-${Math.floor(1000 + Math.random() * 9000)}`;
+      const cleanRoll = generatedRoll.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+      const userId = `usr_std_${cleanRoll}`;
+      const studentId = `std_${cleanRoll}`;
+      const token = `pub-${cleanRoll}-${Date.now().toString().slice(-4)}`;
+
+      // Choose assigned mentor
+      let assignedMentor = mentorId;
+      if (!assignedMentor) {
+        // Balance across existing mentors
+        const firstMentor = db.prepare(`SELECT id FROM mentors ORDER BY id ASC LIMIT 1`).get() as any;
+        assignedMentor = firstMentor?.id || 'mnt_ramesh';
+      }
+
+      const avatar = avatarUrl || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150`;
+
+      const studentOnboardTx = db.transaction(() => {
+        db.prepare(`
+          INSERT INTO users (id, email, name, role, avatar_url, created_at)
+          VALUES (?, ?, ?, 'student', ?, ?)
+        `).run(userId, cleanEmail, cleanName, avatar, now);
+
+        db.prepare(`
+          INSERT INTO students (id, user_id, student_id_number, department, programme, cohort_year, mentor_id, public_profile_enabled, public_share_token)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+        `).run(
+          studentId,
+          userId,
+          generatedRoll,
+          department || 'Computer Science & Engineering',
+          programme || 'B.Tech CSE',
+          Number(cohortYear) || 2023,
+          assignedMentor,
+          token
+        );
+
+        db.prepare(`
+          INSERT INTO public_profile_settings (student_id, is_public, show_badges, show_achieved_competencies, show_approved_evidence, show_project_links, last_updated)
+          VALUES (?, 1, 1, 1, 1, 1, ?)
+        `).run(studentId, now);
+
+        db.prepare(`
+          INSERT INTO audit_logs (id, action_type, actor_id, actor_role, target_id, details, created_at)
+          VALUES (?, 'GMAIL_STUDENT_ONBOARDING', ?, 'student', ?, ?, ?)
+        `).run(
+          `aud_${Date.now()}_${userId}`,
+          userId,
+          studentId,
+          JSON.stringify({ email: cleanEmail, name: cleanName, roll: generatedRoll, mentorId: assignedMentor }),
+          now
+        );
+      });
+
+      studentOnboardTx();
+
+      // Recalculate baseline snapshot
+      recalculateAndPersistStudentProfile(studentId, 'New Gmail Student Onboarding Baseline', userId, 'student');
+
+      // Send welcome real-time notification
+      sendRealtimeNotification({
+        userId,
+        type: 'SYSTEM',
+        title: 'Welcome to CSE Student Competency Twin!',
+        message: `Welcome, ${cleanName}! Your student profile has been calibrated with standard accredited competency baselines. You can now submit evidence and prepare for technical viva interviews.`,
+        targetId: studentId
+      });
+
+      // Notify the assigned faculty mentor
+      notifyMentors({
+        mentorId: assignedMentor,
+        type: 'SYSTEM',
+        title: 'New Student Joined Cohort',
+        message: `${cleanName} (${generatedRoll}) onboarded via Gmail and has been assigned to your faculty cohort.`,
+        targetId: studentId
+      });
+
+      return res.json({
+        success: true,
+        message: `Welcome to CSE Student Competency Digital Twin, ${cleanName}! Registration successful.`,
+        data: {
+          id: userId,
+          email: cleanEmail,
+          name: cleanName,
+          role: 'student',
+          avatar_url: avatar,
+          studentId,
+          student_id_number: generatedRoll,
+          studentMentorId: assignedMentor
+        }
+      });
+    } else if (role === 'mentor') {
+      const generatedFacId = facultyIdNumber?.trim().toUpperCase() || `FAC-CSE-${Math.floor(100 + Math.random() * 900)}`;
+      const cleanFacId = generatedFacId.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+      const userId = `usr_mnt_${cleanFacId}`;
+      const mentorIdRecord = `mnt_${cleanFacId}`;
+      const avatar = avatarUrl || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150`;
+
+      const mentorOnboardTx = db.transaction(() => {
+        db.prepare(`
+          INSERT INTO users (id, email, name, role, avatar_url, created_at)
+          VALUES (?, ?, ?, 'mentor', ?, ?)
+        `).run(userId, cleanEmail, cleanName, avatar, now);
+
+        db.prepare(`
+          INSERT INTO mentors (id, user_id, faculty_id_number, department, designation)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(
+          mentorIdRecord,
+          userId,
+          generatedFacId,
+          department || 'Computer Science & Engineering',
+          designation || 'Assistant Professor'
+        );
+
+        db.prepare(`
+          INSERT INTO audit_logs (id, action_type, actor_id, actor_role, target_id, details, created_at)
+          VALUES (?, 'GMAIL_FACULTY_ONBOARDING', ?, 'mentor', ?, ?, ?)
+        `).run(
+          `aud_${Date.now()}_${userId}`,
+          userId,
+          mentorIdRecord,
+          JSON.stringify({ email: cleanEmail, name: cleanName, facultyId: generatedFacId }),
+          now
+        );
+      });
+
+      mentorOnboardTx();
+
+      // Send welcome real-time notification
+      sendRealtimeNotification({
+        userId,
+        type: 'SYSTEM',
+        title: 'Welcome Faculty Mentor!',
+        message: `Welcome Prof. ${cleanName}! Your faculty workspace is provisioned. You can verify student artifacts, record course assessments, and mentor assigned cohorts.`,
+        targetId: mentorIdRecord
+      });
+
+      return res.json({
+        success: true,
+        message: `Faculty mentor registration successful for Prof. ${cleanName}.`,
+        data: {
+          id: userId,
+          email: cleanEmail,
+          name: cleanName,
+          role: 'mentor',
+          avatar_url: avatar,
+          mentorId: mentorIdRecord,
+          faculty_id_number: generatedFacId
+        }
+      });
+    } else {
+      return res.status(400).json({ success: false, error: 'Invalid role for onboarding. Only student and mentor roles supported.' });
+    }
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Notifications REST endpoints
+router.get('/notifications', (req: Request, res: Response) => {
+  try {
+    const actor = getActor(req);
+    const notifications = db.prepare(`
+      SELECT * FROM notifications
+      WHERE user_id = ?
+      ORDER BY created_at DESC
+      LIMIT 50
+    `).all(actor.id) as any[];
+
+    const unreadCountRow = db.prepare(`
+      SELECT count(*) as count FROM notifications
+      WHERE user_id = ? AND read = 0
+    `).get(actor.id) as { count: number };
+
+    res.json({
+      success: true,
+      data: notifications.map(n => ({
+        id: n.id,
+        userId: n.user_id,
+        type: n.type,
+        title: n.title,
+        message: n.message,
+        targetId: n.target_id,
+        read: Boolean(n.read),
+        createdAt: n.created_at
+      })),
+      unreadCount: unreadCountRow ? unreadCountRow.count : 0
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/notifications/:id/read', (req: Request, res: Response) => {
+  try {
+    const actor = getActor(req);
+    const notifId = req.params.id;
+    db.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?`).run(notifId, actor.id);
+    res.json({ success: true, message: 'Notification marked as read' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/notifications/read-all', (req: Request, res: Response) => {
+  try {
+    const actor = getActor(req);
+    db.prepare(`UPDATE notifications SET read = 1 WHERE user_id = ?`).run(actor.id);
+    res.json({ success: true, message: 'All notifications marked as read' });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -239,6 +506,29 @@ router.post('/students/:id/submissions', (req: Request, res: Response) => {
     });
 
     insertTx();
+
+    // Trigger real-time alert to assigned mentor
+    try {
+      const student = db.prepare(`
+        SELECT s.id, s.mentor_id, u.name as student_name
+        FROM students s
+        JOIN users u ON s.user_id = u.id
+        WHERE s.id = ?
+      `).get(studentId) as any;
+
+      if (student && !is_draft) {
+        notifyMentors({
+          mentorId: student.mentor_id,
+          type: 'EVIDENCE_SUBMITTED',
+          title: 'New Evidence Submission',
+          message: `${student.student_name} submitted "${title}" for mentor review.`,
+          targetId: evidenceId
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to send evidence submission notification:', e);
+    }
+
     res.json({ success: true, data: { evidenceId, status } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -518,6 +808,34 @@ router.post('/mentor/submissions/:id/review', (req: Request, res: Response) => {
     });
 
     reviewTx();
+
+    // Trigger real-time alert to student
+    try {
+      let notifType = 'EVIDENCE_APPROVED';
+      let notifTitle = 'Evidence Approved!';
+      let notifMsg = `Mentor approved your submission "${evidence.title}". AI technical viva is now unlocked!`;
+
+      if (decision === 'Changes Requested') {
+        notifType = 'EVIDENCE_CHANGES_REQUESTED';
+        notifTitle = 'Changes Requested on Evidence';
+        notifMsg = `Mentor requested revisions on "${evidence.title}": "${feedback}"`;
+      } else if (decision === 'Rejected') {
+        notifType = 'EVIDENCE_REJECTED';
+        notifTitle = 'Evidence Submission Rejected';
+        notifMsg = `Mentor rejected submission "${evidence.title}": "${feedback}"`;
+      }
+
+      sendRealtimeNotification({
+        userId: evidence.student_user_id,
+        type: notifType,
+        title: notifTitle,
+        message: notifMsg,
+        targetId: evidenceId
+      });
+    } catch (e) {
+      console.warn('Failed to send mentor review notification:', e);
+    }
+
     res.json({ success: true, data: { status: nextStatus, decision } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -604,6 +922,22 @@ router.get('/interview/session/:evidenceId', async (req: Request, res: Response)
 
       initTx();
       session = db.prepare(`SELECT * FROM ai_interview_sessions WHERE id = ?`).get(sessionId) as any;
+
+      // Trigger real-time notification to student that interview questions are ready
+      try {
+        const student = db.prepare(`SELECT user_id FROM students WHERE id = ?`).get(evidence.student_id) as any;
+        if (student?.user_id) {
+          sendRealtimeNotification({
+            userId: student.user_id,
+            type: 'INTERVIEW_READY',
+            title: 'AI Technical Viva Ready',
+            message: `Your AI Technical Viva questions for "${evidence.title}" are ready. Begin your oral examination when prepared.`,
+            targetId: session.id
+          });
+        }
+      } catch (e) {
+        console.warn('Failed to send interview ready notification:', e);
+      }
     }
 
     // Retrieve questions, answers, and evaluations
@@ -761,6 +1095,38 @@ router.post('/interview/session/:sessionId/answer', async (req: Request, res: Re
         'AI_EVALUATOR',
         'system'
       );
+
+      // Trigger real-time notifications to student & mentor
+      try {
+        const student = db.prepare(`
+          SELECT s.user_id, s.mentor_id, u.name as student_name
+          FROM students s
+          JOIN users u ON s.user_id = u.id
+          WHERE s.id = ?
+        `).get(session.student_id) as any;
+
+        if (student?.user_id) {
+          sendRealtimeNotification({
+            userId: student.user_id,
+            type: 'INTERVIEW_COMPLETED',
+            title: 'AI Technical Viva Evaluated',
+            message: `Your AI Technical Viva for "${evidence.title}" has been scored. Your dual-channel competency twin scores are updated!`,
+            targetId: session.evidence_id
+          });
+        }
+
+        if (student?.mentor_id) {
+          notifyMentors({
+            mentorId: student.mentor_id,
+            type: 'INTERVIEW_COMPLETED',
+            title: 'Student AI Viva Evaluated',
+            message: `${student.student_name} completed AI Technical Viva for "${evidence.title}". Competency scores have been calibrated.`,
+            targetId: session.evidence_id
+          });
+        }
+      } catch (e) {
+        console.warn('Failed to send interview completion notification:', e);
+      }
 
       return res.json({
         success: true,

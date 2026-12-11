@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { db } from './db.js';
+import { db } from './db.ts';
 
 const apiKey = process.env.GEMINI_API_KEY;
 
@@ -66,7 +66,7 @@ INSTRUCTIONS:
 4. Keep the question professional, clear, and direct (2-3 sentences).
 5. Specify what the rubric will focus on for each question.`;
 
-      const response = await aiClient.models.generateContent({
+      const apiPromise = aiClient.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: prompt,
         config: {
@@ -87,6 +87,12 @@ INSTRUCTIONS:
           }
         }
       });
+
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Question generation timeout')), 7000)
+      );
+
+      const response = await Promise.race([apiPromise, timeoutPromise]);
 
       const parsed = JSON.parse(response.text?.trim() || '[]') as GeneratedQuestion[];
       if (parsed && parsed.length >= competencies.length) {
@@ -201,7 +207,7 @@ SCORING POLICY:
 - The overall score is the weighted average of the 5 dimensions.
 - Provide a rigorous 2-sentence rationale summarizing strengths and areas for technical growth.`;
 
-        const response = await aiClient.models.generateContent({
+        const apiPromise = aiClient.models.generateContent({
           model: 'gemini-3.8-flash',
           contents: prompt,
           config: {
@@ -222,6 +228,12 @@ SCORING POLICY:
             }
           }
         });
+
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Evaluation timeout')), 7000)
+        );
+
+        const response = await Promise.race([apiPromise, timeoutPromise]);
 
         const res = JSON.parse(response.text?.trim() || '{}');
         if (res.overallScore !== undefined) {

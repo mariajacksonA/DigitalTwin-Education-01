@@ -1,11 +1,11 @@
-import { db, BADGE_DEFINITIONS, COMPETENCY_DEFINITIONS } from './db.js';
+import { db, BADGE_DEFINITIONS, COMPETENCY_DEFINITIONS } from './db.ts';
 import {
   calculateCAM,
   calculateCSM,
   calculateSkillIntensity,
   evaluateStudentCompetencies,
   evaluateStudentBadges
-} from './calculations.js';
+} from './calculations.ts';
 
 export interface AcceptanceTestReport {
   id: number;
